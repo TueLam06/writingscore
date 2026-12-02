@@ -21,3 +21,7 @@ HANDOFF.md
 client/dist/
 CLAUDE.md
 temp.md
+
+# Cấu hình riêng của Claude Code và IntelliJ
+.claude/
+.idea/
