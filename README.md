@@ -1,75 +1,85 @@
-# writingscored – bản demo
+# writingscore
 
-Web nhỏ chạy trên máy (localhost) để giao và chấm bài IELTS Writing:
+A web app for small IELTS classes (10 to 50 students). Teachers set Writing tasks, students hand in a photo of their handwritten essay or type it, and an AI model gives a first grade that the teacher reviews before the student sees the final band.
 
-1. **Giáo viên** giao bài (Task 1 có thể kèm ảnh biểu đồ, Task 2), đặt hạn nộp.
-2. **Học viên** chụp bài viết tay (tối đa 6 trang), AI đọc chữ thành văn bản, hoặc tự gõ bài.
-3. Học viên **soát bản chép** bên cạnh ảnh gốc, chỉ sửa chỗ AI đọc nhầm.
-4. AI **chấm theo 4 tiêu chí IELTS**: band từng tiêu chí, nhận xét tiếng Việt, lỗi cụ thể, bài mẫu đã sửa.
-5. **Giáo viên duyệt**: xem ảnh gốc, thấy cảnh báo nếu học viên đã sửa bản chép, rồi chốt band và nhận xét.
+It runs locally and has not been deployed yet. Some parts are still in progress (see [Status](#status)).
 
-## Chạy
+## How a submission goes
+
+1. The teacher creates an assignment: Academic Task 1 (with a chart or diagram image), General Task 1 (a letter) or Task 2, with a due date.
+2. The student uploads up to 6 photos of handwritten pages, or types the essay. Photos are converted to JPEG (HEIC from iPhones included) and resized to at most 2000 px.
+3. The AI transcribes the handwriting and marks words it could not read clearly. The student checks the transcript next to the photos and fixes only what the AI misread.
+4. The AI grades the essay on the four IELTS criteria: a band for each, comments in Vietnamese, errors highlighted in the text, and a rewrite at about band 7.5.
+5. The teacher sees the original photos, a warning if the student changed the transcript after OCR, and confirms the final overall band with a comment.
+
+## How grading works
+
+The model does not choose a band freely. Grading is split into two calls with code in between:
+
+1. **Collect facts.** The model lists what it finds in the essay: errors with their exact text, complex structures, less common vocabulary, and how far the task is answered (question type and required parts for Task 2, overview and key features for Task 1).
+2. **Compute ranges in code.** `server/prompts/bands.js` counts those facts, plus word count, and turns them into an allowed band range for each criterion, based on the public IELTS Writing band descriptors. The thresholds are my own reading of the descriptors and have not been calibrated on enough marked essays yet.
+3. **Pick a band inside the range.** The second call gets the essay and the computed ranges, chooses a band within each range and writes the feedback. If it returns a band outside the range, the server clamps it and logs the change.
+
+The server calculates the overall band itself, and drops any error whose quoted text does not appear in the essay.
+
+Both calls use structured output. The app tries Claude first (`claude-haiku-5-5` by default) and falls back to Gemini if the call fails. With no API key it runs in demo mode and returns sample results.
+
+`eval/run.mjs` runs essays that already have an examiner or teacher band through the same pipeline (OCR included) and prints the mean absolute difference, whether the AI grades high or low, how many essays land within 0.5 band, and the API cost. The marked essays themselves are copyrighted or belong to students, so they are not in the repo.
+
+## Accounts and access
+
+- Email and password login with JWT, passwords hashed with bcrypt, rate limits on login, registration and password change.
+- Three roles: student, teacher and admin. People can register as a student or teacher; the admin account is created from environment variables on startup and can change other users' roles.
+- The server reads the user's role from the database on each request instead of trusting the token. Students can only see and edit their own submissions, and the student ID always comes from the token.
+
+## Tech stack
+
+| Layer | Technologies |
+|---|---|
+| Frontend | React 18, Vite 6 |
+| Backend | Node.js 24, Express 4 (ES modules), multer, heic-convert, @napi-rs/canvas |
+| Database | PostgreSQL on Neon, `pg` with hand-written SQL; grades and OCR results stored as JSONB |
+| AI | Anthropic SDK (Claude), Google Gen AI SDK (Gemini) |
+
+## Project structure
+
+```
+server/
+  index.js           starts the server, creates tables, mounts routes
+  ai.js              OCR and grading calls, provider fallback, demo mode
+  prompts/           grading prompts and the band-range code (bands.js)
+  routes/            auth, users, assignments, submissions
+  middleware/        login check, roles, rate limits
+  db/                connection, row mapping, schema.sql
+  images.js          upload handling and image normalisation
+client/src/
+  pages/             teacher and student screens
+  components/        sidebar, assignment form, grade view
+  lib/               API client, auth context, formatting, error highlighting
+eval/                compares AI bands with examiner bands
+```
+
+## Running locally
+
+Requirements: Node.js 24 and a PostgreSQL database (a free [Neon](https://neon.tech) project works).
 
 ```bash
 npm install
+cp .env.example .env    # fill in DATABASE_URL and JWT_SECRET at least
 npm run build
-npm start
+npm start               # http://localhost:3000
 ```
 
-Mở http://localhost:3000, đăng ký tài khoản (học viên hoặc giáo viên) hoặc đăng nhập. Cần điền `JWT_SECRET` trong `.env` (xem `.env.example`); điền `ADMIN_EMAIL` + `ADMIN_PASSWORD` để có tài khoản admin.
+- Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` to get an admin account.
+- Add `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` to grade with a real model. Without either, the app stays in demo mode.
+- The server only serves the built client. While working on the UI, run `npm start` and `npm run dev` together and open http://localhost:5173.
 
-Khi sửa giao diện: chạy `npm start` và `npm run dev` ở hai terminal, rồi mở http://localhost:5173 (tự tải lại khi lưu file).
+## Status
 
-## Cấu trúc
+Not done yet:
 
-```
-server/            Backend Express
-  index.js         Khởi động server, gắn các route
-  routes/          API: auth, users, assignments, submissions, speaking
-  middleware/      Kiểm tra đăng nhập, phân quyền, giới hạn số lần thử
-  auth/            Ký và kiểm tra JWT
-  ai.js            Gọi Claude / Gemini / DEMO
-  prompts/         Câu lệnh chấm Writing và Speaking
-  db/              Kết nối Postgres (index.js), schema.sql
-  images.js, paths.js
-client/            Frontend React + Vite
-  src/pages/       Màn hình giáo viên, học viên
-  src/components/  Thành phần giao diện dùng lại
-  src/lib/         Gọi API, định dạng, xử lý ảnh, tô lỗi
-  src/styles/      CSS (màu, font)
-  public/          speaking.html (Luyện nói, đang tạm ẩn khỏi giao diện)
-eval/              Bộ đo độ lệch so với giám khảo (npm run eval)
-scripts/           migrate-json.js: chép data/db.json cũ sang Postgres
-data/              Ảnh tải lên (không đưa lên Git)
-```
-
-## Dùng AI thật
-
-Chưa có API key thì app chạy ở **chế độ DEMO**: kết quả là dữ liệu mẫu, không tốn tiền.
-App dùng được hai loại AI. Điền key nào vào `.env` thì dùng loại đó (điền cả hai thì ưu tiên Gemini):
-
-**Google Gemini (có hạn mức miễn phí)**
-1. Vào https://aistudio.google.com/apikey, đăng nhập Google, bấm **Create API key**.
-2. Mở file `.env` và điền `GEMINI_API_KEY=...`
-3. Tắt (Ctrl+C) và chạy lại `npm start`.
-
-Mô hình mặc định là `gemini-3.6-flash` (dự phòng: `gemini-3.5-flash-lite`); đổi bằng `GEMINI_MODEL` trong `.env`. Gói miễn phí giới hạn số lần gọi mỗi phút/ngày,
-và Google có thể dùng dữ liệu gửi lên để cải thiện sản phẩm. Không nên gửi bài thật của học viên khi dùng gói miễn phí.
-
-**Anthropic Claude (trả phí)**
-1. Tạo API key tại https://console.anthropic.com (nên đặt giới hạn chi tiêu tháng ở đó).
-2. Điền `ANTHROPIC_API_KEY=...` vào `.env` (để trống `GEMINI_API_KEY`), rồi chạy lại.
-
-Mô hình dùng: `claude-opus-5-5`. Ước tính khoảng 1.000–3.000đ cho mỗi bài (đọc ảnh và chấm).
-
-## Dữ liệu
-
-- PostgreSQL trên Neon: người dùng, bài tập, bài nộp (kết quả chấm lưu dạng JSONB). Điền `DATABASE_URL` trong `.env` (xem `.env.example`); bảng tự tạo khi server khởi động (`server/db/schema.sql`).
-- `data/uploads/`: ảnh bài viết và ảnh đề (vẫn lưu trên máy).
-- Có dữ liệu cũ trong `data/db.json`: chạy `npm run db:migrate-json` để chép sang Postgres (chạy lại nhiều lần không bị trùng).
-
-## Giới hạn của bản demo
-
-- Đăng nhập bằng email + mật khẩu (JWT); chưa có xác thực email và quên mật khẩu. Vai trò: học viên, giáo viên, admin.
-- Ảnh vẫn lưu ở ổ đĩa máy chủ (`data/uploads/`), chưa lên dịch vụ lưu trữ đám mây.
-- Luyện nói (Speaking) đang **tạm ẩn** khỏi giao diện vì chưa hoạt động ổn; trang cũ vẫn mở được ở http://localhost:3000/speaking.html: cần Chrome/Edge (nhận dạng giọng nói của trình duyệt, gửi âm thanh qua máy chủ Google). AI chỉ chấm trên bản chép lời nói + số đo thời gian/ngắt nghỉ, nên Pronunciation là ước lượng.
+- Classes (teachers create a class, students join with a code) are being built and are not in this branch.
+- Speaking practice is hidden from the UI because it is not reliable yet. The old page and API are still in the code.
+- No email verification or password reset.
+- Uploaded images are stored on the server's disk, not in cloud storage.
+- There are no automated tests. Changes have been checked with a scripted API run and in the browser.
